@@ -1,2 +1,1 @@
-# wealthcare
-a money management app 
+a basic money management app
