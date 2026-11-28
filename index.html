@@ -1159,22 +1159,28 @@
     let categoryChartInstance = null;
     let currentStatementFriendId = null;
 
+    // Merge a parsed state object over the defaults and repair any field with
+    // the wrong shape. Returns null when the input is not a state object.
+    function normalizeState(parsed) {
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+      const next = { ...createEmptyState(), ...parsed };
+      if (typeof next.selectedMonth !== 'string' || !/^\d{4}-\d{2}$/.test(next.selectedMonth)) next.selectedMonth = getCurrentMonthKey();
+      ['transactions', 'goals', 'friends', 'friendExpenses', 'lentRecords'].forEach(key => {
+        if (!Array.isArray(next[key])) next[key] = [];
+        next[key] = next[key].filter(item => item && typeof item === 'object' && !Array.isArray(item));
+      });
+      if (!next.categoryBudgets || typeof next.categoryBudgets !== 'object' || Array.isArray(next.categoryBudgets)) next.categoryBudgets = {};
+      if (typeof next.currency !== 'string' || !next.currency) next.currency = '₹';
+      if (next.theme !== 'dark') next.theme = 'light';
+      next.overallBudget = Number(next.overallBudget) || 0;
+      if (next.pin != null && !/^\d{4}$/.test(String(next.pin))) next.pin = null;
+      return next;
+    }
+
     function loadState() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw);
-          state = { ...createEmptyState(), ...parsed };
-          if (!state.selectedMonth) state.selectedMonth = getCurrentMonthKey();
-          if (!Array.isArray(state.transactions)) state.transactions = [];
-          if (!Array.isArray(state.goals)) state.goals = [];
-          if (!Array.isArray(state.friends)) state.friends = [];
-          if (!Array.isArray(state.friendExpenses)) state.friendExpenses = [];
-          if (!Array.isArray(state.lentRecords)) state.lentRecords = [];
-          if (!state.categoryBudgets || typeof state.categoryBudgets !== 'object') state.categoryBudgets = {};
-        } else {
-          state = createEmptyState();
-        }
+        state = (raw && normalizeState(JSON.parse(raw))) || createEmptyState();
       } catch (err) {
         console.error('Failed to load state:', err);
         state = createEmptyState();
@@ -2839,17 +2845,37 @@
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
+        let imported = null;
         try {
           const parsed = JSON.parse(reader.result);
-          state = { ...createEmptyState(), ...parsed };
-          saveState();
+          const knownKeys = Object.keys(createEmptyState());
+          const looksLikeBackup = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            && knownKeys.some(key => key in parsed);
+          imported = looksLikeBackup ? normalizeState(parsed) : null;
+        } catch (err) {
+          imported = null;
+        }
+        if (!imported) {
+          showToast('Invalid JSON backup file.', 'error');
+          return;
+        }
+        const previousState = state;
+        try {
+          state = imported;
           applyTheme();
           document.getElementById('currency-selector').value = state.currency || '₹';
           updatePinUI();
           renderCurrentView();
+          saveState();
           showToast('Backup imported successfully!');
         } catch (err) {
-          showToast('Invalid JSON backup file.', 'error');
+          console.error('Failed to apply imported backup:', err);
+          state = previousState;
+          applyTheme();
+          document.getElementById('currency-selector').value = state.currency || '₹';
+          updatePinUI();
+          renderCurrentView();
+          showToast('Backup could not be loaded; your data was not changed.', 'error');
         }
       };
       reader.readAsText(file);
